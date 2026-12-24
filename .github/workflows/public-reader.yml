@@ -1,0 +1,35 @@
+name: Separate repository public log reader
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  public-source-read:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read public source with this repository token only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=commonjs <<'NODE'
+          (async()=>{
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const origin = 'https://api.github.com/repos/onecursor3-gif/owned-deployment-checks-1798118448897;
+          const headers = {Accept:'application/vnd.github+json',Authorization:'Bearer '+process.env.GITHUB_TOKEN};
+          const receipt={readerRepository:process.env.GITHUB_REPOSITORY,sourceRepository:"onecursor3-gif/owned-deployment-checks-1798118448897",sourceRepositoryGrant:false};
+          const list=await fetch(origin+'/actions/workflows/baseline.yml/runs?per_page=5',{headers});
+          const data=await list.json();receipt.runsStatus=list.status;
+          const run=data.workflow_runs?.find(x=>x.status==='completed');if(!run)throw Error('Source run unavailable');
+          const jr=await fetch(origin+'/actions/runs/'+run.id+'/jobs',{headers});const jobs=await jr.json();
+          const job=jobs.jobs?.find(x=>x.status==='completed');if(!job)throw Error('Source job unavailable');
+          receipt.sourceRun=run.id;receipt.sourceJob=job.id;
+          const download=await fetch(origin+'/actions/jobs/'+job.id+'/logs',{headers,redirect:'manual'});
+          receipt.logStatus=download.status;
+          if(download.status===302){const rr=await fetch(download.headers.get('location'),{redirect:'error'});const log=await rr.text();receipt.downloadStatus=rr.status;receipt.sha256=crypto.createHash('sha256').update(log).digest('hex');receipt.controlPresent=log.includes('OWNED_PUBLIC_LOG_CONTROL_4354013');}
+          else receipt.error=(await download.text()).slice(0,500);
+          console.log(JSON.stringify(receipt,null,2));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'```json\n'+JSON.stringify(receipt,null,2)+'\n```\n');
+          if(!receipt.controlPresent)process.exitCode=1;
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
